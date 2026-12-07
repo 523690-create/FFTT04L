@@ -37,6 +37,18 @@
 
 ## ⏳ Remaining Tasks
 
+> **Status triage 2026-12-07 (autonomous resume-paused-work run):** this checklist dates from 2026-06-10 and was never
+> ticked off. Re-checked each item against the code:
+> - Icon: square-in-square DONE in L `267564b` (2026-06-10, 25 min after this list) — but as **cyan outer / magenta
+>   inner / cyan letter** ("reversed vs. M's magenta-outer roundel"), which contradicts the spec below
+>   (magenta outer / cyan inner). Left as is: it has shipped for 6 months and which colours are wanted is the
+>   user's call. If magenta-outer is wanted, swap the two `fillColor`s in `app/build.gradle.kts` (~line 141–143 and
+>   the raster equivalent ~line 147).
+> - Taskbar pin: DONE (`Cough Analyzer.lnk` is in the user's pinned TaskBar folder).
+> - Desktop DSP: DONE/superseded — `Main.kt` runs `ParallelCoughAnalyzer` (FFTT04D `port_windows`).
+> - Testing: DONE — M/L have been device-tested many times since June; D has processed ALLDATA (76k clips) and Coswara.
+>   Current outstanding device item lives in `FFTT04D/HANDOFF.md` (phone test of M `1e65392`).
+
 ### Icons (Design)
 - [ ] FFTT04L: Update icon to square-in-square design
   - Outer: Magenta (#FF00FF)
