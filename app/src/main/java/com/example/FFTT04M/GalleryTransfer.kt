@@ -315,11 +315,13 @@ object GalleryTransfer {
         var imported = 0
         var skipped = 0
 
-        ZipInputStream(BufferedInputStream(inp)).use { zip ->
+        // finally: when the link drops part-way, the clips that did arrive still get their settings (a retry
+        // skips those clips as "already present", so this is their only chance).
+        try { ZipInputStream(BufferedInputStream(inp)).use { zip ->
             var e: ZipEntry? = zip.nextEntry
             while (e != null) {
                 val nm = e.name
-                if (nm != "manifest.json" && !e.isDirectory && nm.contains('.')) {
+                if (nm != "manifest.json" && !e.isDirectory && nm.contains('.') && isPlainFileName(nm)) {
                     val ext = nm.substringAfterLast('.')
                     val base = nm.substringBeforeLast('.')
                     val dup = duplicate(base)
@@ -327,15 +329,15 @@ object GalleryTransfer {
                         ext == "wav" || ext == "flac" -> {
                             if (dup) skipped++
                             else {
-                                File(dir, "$base.$ext").outputStream().use { zip.copyTo(it) }
+                                writeAtomically(File(dir, "$base.$ext"), zip)
                                 imported++
                                 onImported?.invoke(imported, base)
                             }
                         }
                         // Always sync critical metadata (.txt comments and .png thumbnails), even if
                         // the receiver already has the recording (dup == true).
-                        ext == "txt" -> File(dir, "$base.txt").outputStream().use { zip.copyTo(it) }
-                        ext == "png" -> File(dir, "$base.png").outputStream().use { zip.copyTo(it) }
+                        ext == "txt" -> writeAtomically(File(dir, "$base.txt"), zip)
+                        ext == "png" -> writeAtomically(File(dir, "$base.png"), zip)
                         
                         dup -> { }                                  // already have the recording: skip json
                         ext == "json" -> if (applyMeta) pendingMeta.add(base to zip.readBytes().toString(Charsets.UTF_8))
@@ -345,9 +347,29 @@ object GalleryTransfer {
                 zip.closeEntry()
                 e = zip.nextEntry
             }
+        } } finally {
+            for ((b, json) in pendingMeta) restoreMeta(ctx, b, json)
         }
-        for ((b, json) in pendingMeta) restoreMeta(ctx, b, json)
         return ImportResult(imported, skipped)
+    }
+
+    /** Bundles are flat; a name with a path in it ("../x.wav") could write outside the recordings dir. */
+    internal fun isPlainFileName(name: String): Boolean = name.none { it == '/' || it == '\\' }
+
+    /** Copy [src] to "<target>.part" and rename it into place only once complete. Writing straight to the
+     *  final name left a truncated recording when the link dropped, and the next transfer then reported it
+     *  as already present, so it was never re-sent. On failure [target] is left as it was. */
+    internal fun writeAtomically(target: File, src: InputStream) {
+        val part = File(target.parentFile, target.name + ".part")
+        try {
+            part.outputStream().use { src.copyTo(it) }
+        } catch (t: Throwable) {
+            part.delete()
+            throw t
+        }
+        // Some file systems refuse to rename over an existing file: remove it and retry.
+        if (!part.renameTo(target) && !(target.delete() && part.renameTo(target)))
+            throw java.io.IOException("could not move ${part.name} into place")
     }
 
     /** Outcome of [importBundle]: how many recordings were added vs skipped as already-present. */
