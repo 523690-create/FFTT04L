@@ -269,7 +269,9 @@ class GalleryActivity : AppCompatActivity() {
             wavs.forEach { GalleryTransfer.writeMetaSidecar(this, it.nameWithoutExtension) }
             val dir = GalleryTransfer.recordingsDir(this)
             val ackFile = dir?.let { java.io.File(it, "fftt_usb_ack.json") }
-            ackFile?.delete()   // clear any stale ack from a previous transfer
+            // Clear any stale ack from a previous transfer, in both places the poll below watches.
+            ackFile?.delete()
+            java.io.File(GalleryTransfer.publicDir(), "fftt_usb_ack.json").delete()
 
             // Publish the offer manifest the desktop's "Request from USB Device" reads.
             val manifest = org.json.JSONObject().apply {
@@ -310,7 +312,7 @@ class GalleryActivity : AppCompatActivity() {
                     // confirmed (no ack yet), an affirmative delete is ARMED and only runs once the ack
                     // arrives; if it never arrives, nothing is deleted.
                     .setNeutralButton("Desktop got them → Delete") { _, _ ->
-                        val confirmed = ackCandidates.any { it.isFile }
+                        val confirmed = ackCandidates.any { (GalleryTransfer.ackedCount(it) ?: 0) >= wavs.size }
                         android.util.Log.i("FFTT04M", "USB offer: manual delete tapped (transferConfirmed=$confirmed)")
                         promptDeleteAfterTransfer(wavs, wavs.size, confirmed)
                     }
@@ -332,17 +334,17 @@ class GalleryActivity : AppCompatActivity() {
                 thread {
                     val deadline = System.currentTimeMillis() + 1_200_000
                     while (System.currentTimeMillis() < deadline && !isFinishing) {
-                        val hit = ackCandidates.firstOrNull { it.isFile }
-                        if (hit != null) {
-                            val n = runCatching {
-                                org.json.JSONObject(hit.readText()).optInt("received_count", wavs.size)
-                            }.getOrDefault(wavs.size)
-                            android.util.Log.i("FFTT04M", "USB ack seen at ${hit.absolutePath}: received_count=$n")
+                        val n = ackCandidates.firstNotNullOfOrNull { GalleryTransfer.ackedCount(it) }
+                        if (n != null) {
+                            android.util.Log.i("FFTT04M", "USB ack seen: received_count=$n of ${wavs.size} offered")
                             runOnUiThread {
                                 if (!isFinishing) {
                                     msgView.removeCallbacks(ticker)
                                     if (dialog.isShowing) dialog.dismiss()
-                                    if (pendingDeleteOnAck) {          // user pre-affirmed; now it's safe
+                                    if (n < wavs.size) {               // some clips never arrived → keep all
+                                        pendingDeleteOnAck = false
+                                        showIncompleteTransfer(n, wavs.size)
+                                    } else if (pendingDeleteOnAck) {   // user pre-affirmed; now it's safe
                                         pendingDeleteOnAck = false
                                         performDeletion(pendingTransferList, n)
                                     } else {
@@ -378,6 +380,16 @@ class GalleryActivity : AppCompatActivity() {
     // desktop actually received the files, so unsent recordings are never deleted.
     private var pendingDeleteOnAck = false
     private var pendingTransferList: List<File> = emptyList()
+
+    /** The ack only carries a count, not which clips arrived, so an incomplete transfer deletes nothing. */
+    private fun showIncompleteTransfer(received: Int, offered: Int) {
+        AlertDialog.Builder(this)
+            .setTitle("Transfer incomplete")
+            .setMessage("The desktop received $received of $offered recording(s).\n\n" +
+                "Nothing was deleted from this phone. Offer the recordings again to send the rest.")
+            .setPositiveButton("OK", null)
+            .show()
+    }
 
     /** Confirm dialog for the phone-decided post-transfer delete. When [transferConfirmed] is false
      *  (no ack yet) an affirmative answer ARMS the delete instead of running it — nothing is removed

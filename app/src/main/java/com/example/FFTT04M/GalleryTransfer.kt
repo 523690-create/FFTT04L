@@ -107,6 +107,14 @@ object GalleryTransfer {
         sp.edit { putBoolean(MIGRATED_FLAG, true) }
     }
 
+    /** Clip count in the desktop's USB ack, or null while the file is missing, unreadable or only half
+     *  pushed. An ack without a count reads as 0: it proves nothing arrived. */
+    fun ackedCount(ack: File): Int? {
+        val text = runCatching { ack.readText() }.getOrNull()?.trim() ?: return null
+        if (!text.startsWith("{") || !text.endsWith("}")) return null
+        return Regex("\"received_count\"\\s*:\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    }
+
     // ---- Per-recording settings sidecar (<base>.json next to the audio) -------------------------
 
     /** Serialize a recording's per-recording SharedPreferences to the same tagged-JSON the transfer
