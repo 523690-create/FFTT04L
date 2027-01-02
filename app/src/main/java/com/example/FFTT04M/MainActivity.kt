@@ -399,7 +399,12 @@ class MainActivity : AppCompatActivity() {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
         // Audio is saved by saveFragmentAudio below: FLAC preferred, WAV fallback.
         
-        saveFragmentAudio(GalleryTransfer.recordingsDir(this), timestamp, fragment)
+        if (saveFragmentAudio(GalleryTransfer.recordingsDir(this), timestamp, fragment) == null) {
+            // Stay frozen so the selection isn't lost and can be saved again.
+            android.widget.Toast.makeText(this, "NOT saved. Check free storage, then try again.",
+                android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         fftHeatMap.saveIcon(rect, "$timestamp.png")
         
         hideFrozenUi()
@@ -1166,14 +1171,18 @@ class MainActivity : AppCompatActivity() {
             val wav = java.io.File(dir, "cough_$ts.wav")
             val png = java.io.File(dir, "cough_$ts.png")
             val icon = fftHeatMap.markCoughAndSnapshot(c.pcm.size / stepSize)
-            autoCoughCount++
             kotlin.concurrent.thread {                       // file I/O off the audio thread
-                runCatching { com.example.FFTT04M.cough.CoughWav.write(wav, c.pcm, sampleRate) }
+                val failure = runCatching { com.example.FFTT04M.cough.CoughWav.write(wav, c.pcm, sampleRate) }.exceptionOrNull()
+                if (failure != null) {                       // e.g. storage full: no icon, no "saved" flash
+                    android.util.Log.e("FFTT04M", "auto-captured cough not saved", failure)
+                    runOnUiThread { flashCapture("✗ cough NOT saved, check free storage", 0xE0B3261E.toInt()) }
+                    return@thread
+                }
+                runOnUiThread { autoCoughCount++; flashCapture("✓ cough saved  ($autoCoughCount)", 0xE0177245.toInt()) }
                 icon?.let { bmp -> runCatching {
                     java.io.FileOutputStream(png).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
                 } }
             }
-            runOnUiThread { flashCoughSaved(autoCoughCount) }
         } catch (t: Throwable) {
             coughDetector = null; autoCaptureDisabled = true
             runOnUiThread { onAutoCaptureOverload() }
@@ -1184,12 +1193,13 @@ class MainActivity : AppCompatActivity() {
         android.widget.Toast.makeText(this, "Auto-capture disabled (device overloaded)", android.widget.Toast.LENGTH_LONG).show()
     }
 
-    /** Brief centred green "✓ cough saved (N)" overlay that fades out. */
-    private fun flashCoughSaved(n: Int) {
+    /** Brief centred overlay (saved / not saved) that fades out. */
+    private fun flashCapture(message: String, background: Int) {
+        if (isFinishing) return
         val root = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
         val tv = android.widget.TextView(this).apply {
-            text = "✓ cough saved  ($n)"
-            setTextColor(0xFFFFFFFF.toInt()); setBackgroundColor(0xE0177245.toInt())
+            text = message
+            setTextColor(0xFFFFFFFF.toInt()); setBackgroundColor(background)
             textSize = 22f; gravity = android.view.Gravity.CENTER
             val p = (18 * resources.displayMetrics.density).toInt(); setPadding(p, p / 2, p, p / 2)
         }

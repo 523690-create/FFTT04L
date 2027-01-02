@@ -2,6 +2,7 @@ package com.example.FFTT04M.cough
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -10,9 +11,22 @@ import java.nio.ByteOrder
  * coughs appear in the Gallery and decode via WavReader). Mirrors MainActivity.encodeWav.
  */
 object CoughWav {
-    fun write(file: File, data: FloatArray, sampleRate: Int) {
+    /** Throws if the clip can't be written in full (e.g. storage full), leaving no cut-off file behind. */
+    fun write(file: File, data: FloatArray, sampleRate: Int) =
+        writeWith(file, data, sampleRate) { FileOutputStream(it) }
+
+    internal fun writeWith(file: File, data: FloatArray, sampleRate: Int, open: (File) -> OutputStream) {
+        try {
+            writeTo(open(file), data, sampleRate)
+        } catch (t: Throwable) {
+            file.delete()
+            throw t
+        }
+    }
+
+    private fun writeTo(out: OutputStream, data: FloatArray, sampleRate: Int) {
         val dataSize = data.size * 2
-        FileOutputStream(file).use { fos ->
+        out.use { fos ->
             val header = ByteArray(44)
             val bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
             bb.put("RIFF".toByteArray(Charsets.US_ASCII))

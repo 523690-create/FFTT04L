@@ -149,7 +149,13 @@ class CoughCaptureService : Service() {
         val now = Date()
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(now)
         val dir = GalleryTransfer.recordingsDir(this) ?: filesDir
-        runCatching { CoughWav.write(File(dir, "cough_$ts.wav"), c.pcm, sampleRate) }
+        val failure = runCatching { CoughWav.write(File(dir, "cough_$ts.wav"), c.pcm, sampleRate) }.exceptionOrNull()
+        if (failure != null) {          // e.g. storage full: say so instead of counting it as saved
+            android.util.Log.e("CoughCapture", "clip not saved", failure)
+            pushCaptureAlert("Could not save the recording. Check free storage.", title = "Cough NOT saved")
+            updateNotification("Last cough could NOT be saved, check free storage ($count saved)")
+            return
+        }
         // Live-refresh an open Gallery (reuses the import service's broadcast that triggers loadFiles()).
         runCatching { sendBroadcast(Intent(TransferService.ACTION_PROGRESS).setPackage(packageName)) }
         count++
@@ -179,11 +185,11 @@ class CoughCaptureService : Service() {
     }
 
     /** Heads-up ping on every capture: "FFT 1.4 seconds captured at 14:23:07". */
-    private fun pushCaptureAlert(text: String) {
+    private fun pushCaptureAlert(text: String, title: String = "Cough captured") {
         android.util.Log.i("CoughCapture", "alert: $text")
         val n = NotificationCompat.Builder(this, CH_ALERT)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
-            .setContentTitle("Cough captured").setContentText(text)
+            .setContentTitle(title).setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_HIGH)        // peek (heads-up) on pre-O too
             .setVibrate(longArrayOf(0, 60))                       // brief buzz so the ping is noticed
             .setOnlyAlertOnce(false).setAutoCancel(true)
